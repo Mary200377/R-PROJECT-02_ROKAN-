@@ -195,21 +195,7 @@ show_and_save(pca_plot("PC1", "PC3"), file.path(out_dir, "07_PCA_PC1_PC3_all.pdf
 # На PC3 образцы F2_A2/B2/C2 (треугольники) отделяются от остальных F2 –
 # повод исключить их из ДЭГ (в статье для F2 n = 5).
 
-## 4.6 MDS: классический (cmdscale) и неметрический (isoMDS)
-d      <- dist(t(vsd_all))
-fit_c  <- cmdscale(d, eig = TRUE, k = 2)
-fit_nm <- MASS::isoMDS(d, k = 2, trace = FALSE)
-mds_df <- bind_rows(
-  data.frame(MDS1 = fit_c$points[, 1],  MDS2 = fit_c$points[, 2],  method = "classical MDS"),
-  data.frame(MDS1 = fit_nm$points[, 1], MDS2 = fit_nm$points[, 2], method = "non-metric MDS")) %>%
-  mutate(name = rep(rownames(fit_c$points), 2),
-         group = rep(metadata[rownames(fit_c$points), "group"], 2))
-p <- ggplot(mds_df, aes(MDS1, MDS2, color = group, label = name)) +
-  geom_point(size = 2) + geom_text_repel(size = 2.5, show.legend = FALSE, max.overlaps = Inf) +
-  facet_wrap(~ method, scales = "free") + scale_color_manual(values = grp_col) + theme_bw()
-show_and_save(p, file.path(out_dir, "08_MDS_all.pdf"), 12, 5)
-
-## 4.7 Heatmap 25% генов с наибольшим коэффициентом вариации (как в практике)
+## 4.7 Heatmap 25% генов с наибольшим коэффициентом вариации
 calc_CV <- function(x) sd(x) / mean(x)
 CV_dat  <- apply(vsd_all, 1, calc_CV)
 GOI     <- names(CV_dat)[CV_dat > quantile(CV_dat, 0.75)]
@@ -301,9 +287,8 @@ deg_summary <- res_all %>%
 print(as.data.frame(deg_summary))
 # Для сравнения, в тексте статьи (FDR 5%, vs YUMM1.7): F0 – 14 up / 0 down,
 # F1 – 272 / 83, F2 – 351 / 109, N2 – 3030 / 3025. Порядок величин и «ступенька» на N2_1
-# воспроизводятся; точные числа зависят от фильтрации и набора образцов.
 
-## Число ДЭГ по пассажам – «ступенька» на N2_1
+## Число ДЭГ по пассажам 
 p <- deg_summary %>%
   filter(str_detect(contrast, paste0("_vs_", ref_group, "$"))) %>%
   mutate(passage = factor(sub(paste0("_vs_", ref_group), "", contrast), levels = group_levels),
@@ -383,41 +368,6 @@ res_lrt <- results(dds_lrt, alpha = padj_cut) %>%
   as.data.frame() %>% rownames_to_column("gene_id") %>%
   left_join(ann, by = "gene_id") %>% arrange(padj)
 sum(res_lrt$padj < padj_cut, na.rm = TRUE)               # число генов, меняющихся по пассажам
-
-
-#### 8. Сравнение методов на основном контрасте: DESeq2 vs edgeR QLF vs limma-voom ####
-cts    <- counts(dds)                                    # уже отфильтрованные сырые каунты
-design <- model.matrix(~ 0 + group, data = as.data.frame(colData(dds)))
-colnames(design) <- levels(dds$group)
-con <- makeContrasts(contrasts = paste0(main_num, " - ", main_den), levels = design)
-
-y <- DGEList(counts = cts, group = dds$group)
-y <- calcNormFactors(y)                                  # TMM
-
-# edgeR: NB GLM + quasi-likelihood F-test (QLF)
-y_e  <- estimateDisp(y, design)
-fit  <- glmQLFit(y_e, design, robust = TRUE)
-qlf  <- glmQLFTest(fit, contrast = con)
-res_edger <- topTags(qlf, n = Inf)$table %>% rownames_to_column("gene_id")
-
-# limma-voom: веса precision weights + линейная модель + empirical Bayes
-v       <- voom(y, design, plot = TRUE)
-fit_v   <- eBayes(contrasts.fit(lmFit(v, design), con))
-res_voom <- topTable(fit_v, number = Inf, adjust.method = "BH") %>% rownames_to_column("gene_id")
-# (limma-trend: eBayes(lmFit(cpm(y, log = TRUE, prior.count = 3), design) ..., trend = TRUE))
-
-sets <- list(DESeq2 = res_main$gene_id[which(res_main$padj < padj_cut)],
-             edgeR  = res_edger$gene_id[res_edger$FDR < padj_cut],
-             limma_voom = res_voom$gene_id[res_voom$adj.P.Val < padj_cut])
-sapply(sets, length)
-membership <- sapply(sets, function(s) rownames(dds) %in% s)
-sort(table(apply(membership, 1, function(r) if (any(r)) paste(names(sets)[r], collapse = " + ") else "none")),
-     decreasing = TRUE)                                   # пересечения методов
-
-cmp <- res_main %>% dplyr::select(gene_id, DESeq2 = log2FC) %>%
-  inner_join(res_edger %>% dplyr::select(gene_id, edgeR = logFC), by = "gene_id") %>%
-  inner_join(res_voom  %>% dplyr::select(gene_id, limma_voom = logFC), by = "gene_id")
-cor(cmp[, -1], use = "complete.obs", method = "spearman") # согласие log2FC между методами
 
 
 #### 9. Сохранение результатов ###############################################
